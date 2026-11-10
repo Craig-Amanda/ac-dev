@@ -69,6 +69,16 @@ function makeMetadata(tasks: unknown[]): RuntimeMetadata {
                         type: 'number',
                         meta: { description: '_mcp_writeonly' },
                     },
+                    {
+                        key: 'field_5',
+                        name: 'Other link',
+                        type: 'connection',
+                        relationship: {
+                            object: 'object_2',
+                            has: 'one',
+                            belongs_to: 'many',
+                        },
+                    },
                 ],
             },
             { key: 'object_2', name: 'Other', tasks: [], fields: [] },
@@ -252,6 +262,33 @@ describe('knack_create_task', () => {
         );
         assert.equal(unknown.error, 'UNKNOWN_FIELD');
         assert.equal(requests.length, 0);
+    });
+
+    it('refuses a connection action naming the task object instead of the connected one', async () => {
+        const { ctx, requests } = setup();
+        const create = async (connection: string) =>
+            payloadOf(
+                await createTask.handler(
+                    parseArgs(createTask, {
+                        ...NEW_TASK,
+                        action: JSON.stringify({
+                            ...TASK.action,
+                            action: 'connection',
+                            connection,
+                        }),
+                    }),
+                    ctx,
+                ),
+            );
+        const wrong = await create('object_1.field_5');
+        assert.equal(wrong.error, 'INVALID_RULE_ACTION');
+        assert.match(
+            String(wrong.message),
+            /field_5 connects to object_2, not object_1/,
+        );
+        assert.equal(requests.length, 0);
+        const right = await create('object_2.field_5');
+        assert.equal(right.ok, true, JSON.stringify(right));
     });
 
     it('refuses a task that reads a no-data field, and allows one that writes it with _mcp_allowwrite', async () => {

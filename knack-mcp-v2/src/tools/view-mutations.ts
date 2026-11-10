@@ -29,10 +29,12 @@ import { asRecord, parseJsonInput, parseJsonObjectArray } from '../lib/util.js';
 import {
     applyRuleEdit,
     assignNumericRuleKeys,
+    collectNestedRecordRules,
     assignSubmitRuleKeys,
     readRuleArray,
     recordRuleActionRefusal,
     recordRuleReferenceRefusal,
+    type RawRule,
     type RuleReferenceContext,
 } from '../lib/rule-edits.js';
 import { deepEqual } from '../lib/structural-diff.js';
@@ -289,6 +291,28 @@ export const createView = defineTool({
         }
         const slugged = await withLinkSlugs(ctx, app, body);
         body = slugged.json ?? body;
+
+        const created = readViewBody(body);
+        const ruleRefusal = await recordRuleSchemaRefusal(
+            ctx,
+            app,
+            created ?? {},
+            [
+                {
+                    label: 'rules.records',
+                    rules: readRuleArray(asRecord(created?.rules)?.records),
+                },
+                ...collectNestedRecordRules(created, 'payload'),
+            ],
+        );
+        if (ruleRefusal)
+            return makeTextResponse({
+                ok: false,
+                appKey: app.appKey,
+                action: 'create_view',
+                sceneKey,
+                ...ruleRefusal,
+            });
 
         const outcome = await runViewMutationTool(
             ctx,
@@ -588,6 +612,52 @@ export const updateView = defineTool({
                     ? { warnings: checked.warnings }
                     : {}),
             });
+        }
+        const patch = readViewBody(checked.updates) ?? {};
+        const patchRuleSets = [
+            {
+                label: 'rules.records',
+                rules: readRuleArray(asRecord(patch.rules)?.records),
+            },
+            ...collectNestedRecordRules(patch, 'updates'),
+        ].filter(({ rules }) => rules.length);
+        if (patchRuleSets.length) {
+            // The patch may leave out the source or the form's groups, so check the
+            // rules against the live view with the patch laid over it.
+            ctx.caches.runtimeMetadata.delete(app.appKey);
+            const metadata = await ctx.getRuntimeMetadata(app);
+            const rawView = metadata
+                ? findRawViewInMetadata(metadata, sceneKey, viewKey)
+                : null;
+            const live = rawView ? resolveViewAttributes(rawView) : null;
+            if (!live)
+                return makeTextResponse({
+                    ok: false,
+                    appKey: app.appKey,
+                    action: 'update_view',
+                    sceneKey,
+                    viewKey,
+                    error: 'COULD_NOT_VERIFY_VIEW',
+                    message: `${viewKey} was not found in ${sceneKey} in this app's metadata, so its record rules could not be checked. Nothing was sent.`,
+                });
+            const ruleRefusal = await recordRuleSchemaRefusal(
+                ctx,
+                app,
+                {
+                    source: patch.source ?? live.source,
+                    groups: patch.groups ?? live.groups,
+                },
+                patchRuleSets,
+            );
+            if (ruleRefusal)
+                return makeTextResponse({
+                    ok: false,
+                    appKey: app.appKey,
+                    action: 'update_view',
+                    sceneKey,
+                    viewKey,
+                    ...ruleRefusal,
+                });
         }
         const slugged = await withLinkSlugs(ctx, app, checked.updates);
         const menuLinks = await withNewMenuLinkDefaults(
@@ -1476,6 +1546,15 @@ async function spliceColumnItems(
     if (checkedItems?.refusal)
         return refuse(checkedItems.refusal.error, checkedItems.refusal.message);
     const newItems = checkedItems?.items ?? builtItems;
+    // Action links and inline-edit rules carry record rules of their own.
+    const nestedRefusal = await recordRuleSchemaRefusal(
+        ctx,
+        app,
+        attributes,
+        collectNestedRecordRules(newItems, 'items'),
+    );
+    if (nestedRefusal)
+        return refuse(nestedRefusal.error, nestedRefusal.message);
     const corrections = [
         ...slugged.corrections,
         ...(checkedItems?.corrections ?? []),
@@ -1908,6 +1987,52 @@ async function ruleReferenceContext(
             schema?.objects?.find((object) => object.key === objectKey)?.fields,
         formInputKeys: sawInputs ? inputKeys : null,
     };
+}
+
+/**
+ * A view body or patch parsed from its JSON, or null when it is not a JSON object.
+ *
+ * @param json The JSON a caller sent.
+ */
+function readViewBody(
+    json: string | undefined,
+): Record<string, unknown> | null {
+    try {
+        return json ? asRecord(JSON.parse(json)) : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Why record rules sent with a whole view or a patch cannot work, checked against the
+ * app's schema, or null. `knack_add_view_rules` and `knack_edit_view_rules` made these
+ * checks already; create and update did not, so a wrong `connection` such as
+ * `object_103.field_2112` (the view's own object instead of the connected one) was
+ * stored and the Builder showed an empty dropdown (Spot `view_2758`, 4 November).
+ *
+ * @param ctx Tool context.
+ * @param app The app the view is in.
+ * @param view The view's `source` and `groups`, as they will be stored.
+ * @param ruleSets The record rules about to be stored, each with where it came from for the message.
+ * @returns The first problem found, or null when every set is fine or there are none.
+ */
+async function recordRuleSchemaRefusal(
+    ctx: KnackContext,
+    app: AppConfig,
+    view: Record<string, unknown>,
+    ruleSets: { label: string; rules: RawRule[] }[],
+): Promise<{ error: string; message: string } | null> {
+    const sets = ruleSets.filter(({ rules }) => rules.length);
+    if (!sets.length) return null;
+    const context = await ruleReferenceContext(ctx, app, view);
+    for (const { label, rules } of sets) {
+        const refusal =
+            recordRuleActionRefusal(rules, label, context.sourceFields) ||
+            recordRuleReferenceRefusal(rules, label, context);
+        if (refusal) return refusal;
+    }
+    return null;
 }
 
 /**

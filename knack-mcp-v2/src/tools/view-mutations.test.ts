@@ -3855,6 +3855,176 @@ describe('knack_add_view_rules', () => {
             );
         });
 
+        // Spot view_2758, 4 November: the view's own object was written in place of the
+        // connected one, and create_view and update_view stored it.
+        const wrongObjectRule = {
+            action: 'connection',
+            connection: 'object_20.field_20',
+            criteria: [],
+            values: [],
+        };
+
+        it("refuses create_view with a connection rule naming the view's own object", async () => {
+            const { ctx, requests } = makeCtx({}, metadataWithConnectionForm());
+            const result = payloadOf(
+                await createView.handler(
+                    {
+                        appKey: 'Demo',
+                        sceneKey: 'scene_11',
+                        payload: JSON.stringify({
+                            name: 'Line form',
+                            type: 'form',
+                            source: { object: 'object_20' },
+                            rules: { records: [wrongObjectRule] },
+                        }),
+                    },
+                    ctx,
+                ),
+            );
+            assert.equal(result.ok, false);
+            assert.equal(result.error, 'INVALID_RULE_ACTION');
+            assert.match(
+                String(result.message),
+                /field_20 connects to object_21, not object_20/,
+            );
+            assert.equal(requests.length, 0);
+        });
+
+        it("refuses update_view with a connection rule naming the view's own object", async () => {
+            const { ctx, requests } = makeCtx({}, metadataWithConnectionForm());
+            const result = payloadOf(
+                await updateView.handler(
+                    {
+                        appKey: 'Demo',
+                        sceneKey: 'scene_11',
+                        viewKey: 'view_31',
+                        updates: JSON.stringify({
+                            rules: { records: [wrongObjectRule] },
+                        }),
+                        confirmRemoveKtlKeywords: false,
+                    },
+                    ctx,
+                ),
+            );
+            assert.equal(result.ok, false);
+            assert.equal(result.error, 'INVALID_RULE_ACTION');
+            assert.match(
+                String(result.message),
+                /field_20 connects to object_21, not object_20/,
+            );
+            assert.equal(requests.length, 0);
+        });
+
+        it('refuses a wrong connection in an action link added with add_action_link', async () => {
+            const metadata = metadataWithConnectionForm();
+            (
+                metadata.application as {
+                    scenes: Array<{ views: Array<Record<string, unknown>> }>;
+                }
+            ).scenes
+                .at(-1)!
+                .views.push({
+                    key: 'view_32',
+                    name: 'Line table',
+                    type: 'table',
+                    columns: [],
+                    source: { object: 'object_20' },
+                    rules: { records: [], submits: [] },
+                });
+            const { ctx, requests } = makeCtx({}, metadata);
+            const result = payloadOf(
+                await addActionLink.handler(
+                    {
+                        appKey: 'Demo',
+                        sceneKey: 'scene_11',
+                        viewKey: 'view_32',
+                        actionLinks: JSON.stringify([
+                            {
+                                link_text: 'Approve',
+                                action_rules: [
+                                    {
+                                        link_text: 'Approve',
+                                        record_rules: [wrongObjectRule],
+                                        submit_rules: [],
+                                    },
+                                ],
+                            },
+                        ]),
+                    },
+                    ctx,
+                ),
+            );
+            assert.equal(result.error, 'INVALID_RULE_ACTION');
+            assert.match(
+                String(result.message),
+                /action_rules\[0\]\.record_rules\[0\].*field_20 connects to object_21, not object_20/,
+            );
+            assert.equal(requests.length, 0);
+        });
+
+        it('refuses a wrong connection in inline-edit rules sent through update_view columns', async () => {
+            const { ctx, requests } = makeCtx({}, metadataWithConnectionForm());
+            const result = payloadOf(
+                await updateView.handler(
+                    {
+                        appKey: 'Demo',
+                        sceneKey: 'scene_11',
+                        viewKey: 'view_31',
+                        updates: JSON.stringify({
+                            columns: [
+                                {
+                                    type: 'field',
+                                    field: { key: 'field_21' },
+                                    edit_rules: [wrongObjectRule],
+                                },
+                            ],
+                        }),
+                        confirmRemoveKtlKeywords: false,
+                    },
+                    ctx,
+                ),
+            );
+            assert.equal(result.error, 'INVALID_RULE_ACTION');
+            assert.match(String(result.message), /edit_rules\[0\]/);
+            assert.equal(requests.length, 0);
+        });
+
+        it('lets update_view store a correct connection rule', async () => {
+            const { ctx, requests } = makeCtx(
+                {
+                    'PUT /scenes/scene_11/views/view_31': {
+                        ok: true,
+                        status: 200,
+                        body: { view: { key: 'view_31' } },
+                    },
+                },
+                metadataWithConnectionForm(),
+            );
+            const result = payloadOf(
+                await updateView.handler(
+                    {
+                        appKey: 'Demo',
+                        sceneKey: 'scene_11',
+                        viewKey: 'view_31',
+                        updates: JSON.stringify({
+                            rules: {
+                                records: [
+                                    {
+                                        ...wrongObjectRule,
+                                        connection: 'object_21.field_20',
+                                    },
+                                ],
+                            },
+                        }),
+                        confirmRemoveKtlKeywords: false,
+                    },
+                    ctx,
+                ),
+            );
+            assert.equal(result.error, undefined, JSON.stringify(result));
+            assert.ok(requests.some((request) => request.method === 'PUT'));
+        });
+
         it('checks against the fresh metadata, not a schema cached before a connection was retargeted', async () => {
             const metadata = metadataWithConnectionForm();
             const { ctx, requests } = makeCtx(
