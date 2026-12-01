@@ -288,13 +288,22 @@ test('words that end "… on <date>" are kept as words, not read as a stamp', ()
     // The note has no stamp, so an ordinary edit keeps it unstamped and keeps new words.
     assert.equal(preserveKtlNote('New words', note), '_notes=[New words]');
     assert.equal(preserveKtlNote('_ktlHide', note), `${note} _ktlHide`);
-    // After a " | ", a lowercase word is not a name either.
-    const piped = '_notes=[Price | set on 01/02/2026]';
-    assert.equal(readDescriptionText(piped), 'Price | set on 01/02/2026');
-    assert.equal(
-        appendKtlNote(piped, 'Sam', WHEN),
-        '_notes=[Price | set on 01/02/2026 | Sam on 25/09/2026]',
-    );
+});
+
+test('a stamp after " | " is read, kept and removed whatever its name', () => {
+    for (const stamp of [
+        'Claude, requested by the Spot dev team on 2026-10-02',
+        'Claude Code (Craig Winnall) on 2026-10-02',
+        'Claude, requested by Amanda on 14/10/2026',
+    ]) {
+        const note = `_notes=[Spot booking id | ${stamp}]`;
+        assert.equal(readDescriptionText(note), 'Spot booking id');
+        assert.equal(
+            preserveKtlNote('New words', note),
+            `_notes=[New words | ${stamp}]`,
+        );
+        assert.equal(unstampedKtlNote(note), '_notes=[Spot booking id]');
+    }
 });
 
 test('isStampName accepts a name of one to three words and nothing else', () => {

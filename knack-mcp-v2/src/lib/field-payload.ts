@@ -109,19 +109,24 @@ const KTL_NOTES_TAG_PATTERN = new RegExp(
  */
 const KTL_BRACKET_NOTE_PATTERN = /_notes=\[[^\]]*\]/;
 /**
- * The name in a stamp: one to three words, the first capitalised, letters and `'’.-`
- * only ("Amanda", "Sam Tabak", "Test agent"). Without it, a person's own note that ends
- * "… on 12/03/2025" ("Copied from the old booking table on 12/03/2025") read as a stamp,
- * and its words were dropped on the next read or write. Every `notedBy` is checked
- * against the same shape before it is written, so a stamp this server writes always
- * reads back as one. A one-word capitalised phrase ("Added on 12/03/2025") still looks
- * like a stamp; nothing short of a marker in the note could tell the two apart.
+ * The name in a note that is only a stamp (`_notes=[Amanda on 12/03/2025]`): one to
+ * three words, the first capitalised, letters and `'’.-` only ("Amanda", "Sam Tabak",
+ * "Test agent"). Without it, a person's own note that ends "… on 12/03/2025" ("Copied
+ * from the old booking table on 12/03/2025") read as a stamp, and its words were dropped
+ * on the next read or write. Every `notedBy` is checked against the same shape before it
+ * is written, so a stamp this server writes always reads back as one. A capitalised
+ * phrase of up to three words ("Moved from Bookings on 12/03/2025") still looks like a
+ * stamp; nothing short of a marker in the note could tell the two apart. A stamp after
+ * ` | ` is not held to this: the separator already marks it.
  */
 const STAMP_NAME = String.raw`\p{Lu}[\p{L}'’.\-]*(?: [\p{L}'’.\-]+){0,2}`;
-/** An attribution at the end of a bracket note's text: ` | Amanda on 25/09/2026`. */
+/**
+ * An attribution at the end of a bracket note's text: ` | Amanda on 25/09/2026`. Any
+ * name is accepted, so stamps written before the name rule ("Claude, requested by the
+ * Spot dev team") are still found, kept and removable.
+ */
 const BRACKET_ATTRIBUTION_SUFFIX = new RegExp(
-    String.raw` \| (${STAMP_NAME} on ${STAMP_DATE})$`,
-    'u',
+    String.raw` \| ([^|\]]+? on ${STAMP_DATE})$`,
 );
 /** A bracket note that is only an attribution: `_notes=[Amanda on 25/09/2026]`. */
 const WHOLE_ATTRIBUTION = new RegExp(

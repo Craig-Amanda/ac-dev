@@ -509,8 +509,11 @@ keywords. A later ordinary edit keeps the note unstamped. It cannot be combined 
 `restampNote`.
 
 `notedBy` must look like a name (one to three words, the first capitalised, letters only),
-so that a note whose own words end "… on 12/03/2025" is never mistaken for a stamp. A
-one-word capitalised phrase such as "Added on 12/03/2025" still reads as one.
+so that a note whose own words end "… on 12/03/2025" is not mistaken for a stamp. The
+rule applies only to a note that is all stamp: a capitalised phrase of up to three words,
+such as "Moved from Bookings on 12/03/2025", still reads as one. A stamp after `|` is
+read whatever its name, so older stamps such as "Claude, requested by the Spot dev team
+on 2026-10-02" are still kept and can still be removed with `omitNoteStamp`.
 
 Stamps are written as dd/mm/yyyy (the day in London) from 23/11/2026. Stamps written
 before then are `yyyy-mm-dd`; both are read as stamps, and an older one is kept as it is
