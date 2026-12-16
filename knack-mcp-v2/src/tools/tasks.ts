@@ -554,6 +554,7 @@ export const updateTask = defineTool({
             (property) => !deepEqual(stored?.[property], body[property]),
         );
         const verified = Boolean(stored) && mismatched.length === 0;
+        const storedAction = asRecord(stored?.action);
 
         return respond({
             ok: true,
@@ -566,9 +567,7 @@ export const updateTask = defineTool({
                           ? `Read back from Knack, ${mismatched.join(', ')} did not take the value sent. Check the task in the Builder; before restores it.`
                           : 'The task could not be read back. Check it in the Builder.',
                   }),
-            ...missingValueTypeReport(
-                asRecord(stored?.action) ? [asRecord(stored?.action)] : [],
-            ),
+            ...missingValueTypeReport(storedAction ? [storedAction] : []),
             after: taskSummary(stored),
             before: taskSummary(live),
             cacheNote: VIEW_CACHE_STALE_NOTE,

@@ -77,7 +77,17 @@ function makeMetadata(tasks: unknown[]): RuntimeMetadata {
 }
 
 /** A fake Knack whose POST really adds the task, so the read-back sees it. */
-function setup(tasks: unknown[] = [TASK]) {
+/**
+ * A fake Knack holding `tasks`.
+ *
+ * @param store What Knack keeps of a created task; all of it unless a test says otherwise.
+ */
+function setup(
+    tasks: unknown[] = [TASK],
+    store: (sent: Record<string, unknown>) => Record<string, unknown> = (
+        sent,
+    ) => sent,
+) {
     const app = makeApp();
     const metadata = makeMetadata(tasks);
     const fake = makeFakeContext({
@@ -92,7 +102,11 @@ function setup(tasks: unknown[] = [TASK]) {
                     string,
                     unknown
                 >;
-                const stored = { ...sent, key: 'task_2', scheduled: true };
+                const stored = {
+                    ...store(sent),
+                    key: 'task_2',
+                    scheduled: true,
+                };
                 (
                     (metadata.objects as Array<Record<string, unknown>>)[0]
                         .tasks as unknown[]
@@ -184,6 +198,63 @@ describe('knack_create_task', () => {
         assert.equal(sent.run_status, 'paused');
         assert.equal(sent.object_key, 'object_1');
         assert.equal(sent.type, 'actions');
+    });
+
+    it('completes the criteria, and verifies them on read-back', async () => {
+        const action = JSON.stringify({
+            ...TASK.action,
+            criteria: [{ field: 'field_1', operator: 'is', value: '2027' }],
+        });
+        const completed = [
+            {
+                field: 'field_1',
+                operator: 'is',
+                value: '2027',
+                value_type: 'custom',
+            },
+        ];
+
+        const { ctx, requests } = setup();
+        const payload = payloadOf(
+            await createTask.handler(
+                parseArgs(createTask, { ...NEW_TASK, action }),
+                ctx,
+            ),
+        );
+        assert.equal(payload.verified, true, JSON.stringify(payload));
+        assert.equal('criteriaWithoutValueType' in payload, false);
+        const sent = requests[0].body as { action: Record<string, unknown> };
+        assert.deepEqual(sent.action.criteria, completed);
+
+        // A Knack that drops value_type: the criteria no longer match, and the reply says so.
+        const dropping = setup([TASK], (body) => {
+            const sentAction = body.action as Record<string, unknown>;
+            return {
+                ...body,
+                action: {
+                    ...sentAction,
+                    criteria: (sentAction.criteria as unknown[]).map(
+                        (criterion) => {
+                            const { value_type: _dropped, ...rest } =
+                                criterion as Record<string, unknown>;
+                            void _dropped;
+                            return rest;
+                        },
+                    ),
+                },
+            };
+        });
+        const dropped = payloadOf(
+            await createTask.handler(
+                parseArgs(createTask, { ...NEW_TASK, action }),
+                dropping.ctx,
+            ),
+        );
+        assert.equal(dropped.verified, false);
+        assert.match(String(dropped.warning), /criteria read back differently/);
+        assert.deepEqual(dropped.criteriaWithoutValueType, [
+            'rule #1 criteria[0] (field_1 is)',
+        ]);
     });
 
     it('previewOnly sends nothing', async () => {

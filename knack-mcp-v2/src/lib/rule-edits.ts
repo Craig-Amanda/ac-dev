@@ -41,6 +41,11 @@ const RECORD_RULE_ACTIONS = ['record', 'connection', 'insert'];
  * "Custom Value / Field Value" choice for them and a criterion needs no `value_type`.
  * On Spot `object_35` (16 December) "is blank" and "is today" criteria without one
  * showed correctly in the Builder.
+ *
+ * "is during the current" (which carries only `type`, e.g. "week") is left out on
+ * purpose until the Builder is checked: an extra `value_type` is harmless (the Builder
+ * itself stores "custom" on 147 surveyed "is blank" record-rule criteria), while a
+ * missing one leaves the dropdown empty.
  */
 const OPERATORS_WITHOUT_VALUE = new Set([
     'is blank',

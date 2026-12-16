@@ -3520,6 +3520,72 @@ describe('knack_add_view_rules', () => {
         ]);
     });
 
+    it('reports rulesVerified when the stored rules match what was sent', async () => {
+        // A fake Knack whose metadata takes the PUT, so the read-back sees the write.
+        const metadata = metadataWithFormRules();
+        const scene = (
+            metadata.application as { scenes: Array<Record<string, unknown>> }
+        ).scenes.find((entry) => entry.key === 'scene_11')!;
+        const view = structuredClone(FORM_WITH_RULES) as Record<
+            string,
+            unknown
+        >;
+        scene.views = [view];
+        const app = makeApp({ appFolder: tmpDir });
+        const { ctx } = makeFakeContext({
+            apps: [app],
+            runtimeMetadata: { [app.appKey]: metadata },
+            responses: (apiPath, init) => {
+                if (
+                    apiPath === '/scenes/scene_11/views/view_30' &&
+                    init?.method === 'PUT'
+                ) {
+                    const sent = JSON.parse(init.body as string) as Record<
+                        string,
+                        unknown
+                    >;
+                    view.rules = sent.rules;
+                    return { ok: true, status: 200, body: { view } };
+                }
+                return { ok: false, status: 404, body: {} };
+            },
+        });
+
+        const result = payloadOf(
+            await addViewRules.handler(
+                {
+                    appKey: 'Demo',
+                    sceneKey: 'scene_11',
+                    viewKey: 'view_30',
+                    recordRules: JSON.stringify([
+                        {
+                            action: 'record',
+                            criteria: [
+                                {
+                                    field: 'field_3',
+                                    operator: 'is',
+                                    value: 'z',
+                                },
+                            ],
+                            values: [
+                                { field: 'field_4', type: 'value', value: 'w' },
+                            ],
+                        },
+                    ]),
+                },
+                ctx,
+            ),
+        );
+
+        assert.equal(result.ok, true, JSON.stringify(result));
+        assert.equal(result.rulesVerified, true, JSON.stringify(result));
+        assert.equal('rulesWarning' in result, false);
+        // The existing rule 3 was stored without value_type, so it is still named.
+        assert.deepEqual(result.criteriaWithoutValueType, [
+            'rule 3 criteria[0] (field_1 is)',
+        ]);
+    });
+
     it('appends a submit rule and keeps the existing record rule untouched', async () => {
         const { ctx, requests } = makeCtx(
             {
