@@ -69,6 +69,16 @@ function makeMetadata(tasks: unknown[]): RuntimeMetadata {
                         type: 'number',
                         meta: { description: '_mcp_writeonly' },
                     },
+                    {
+                        key: 'field_5',
+                        name: 'Other link',
+                        type: 'connection',
+                        relationship: {
+                            object: 'object_2',
+                            has: 'one',
+                            belongs_to: 'many',
+                        },
+                    },
                 ],
             },
             { key: 'object_2', name: 'Other', tasks: [], fields: [] },
@@ -325,6 +335,33 @@ describe('knack_create_task', () => {
         assert.equal(requests.length, 0);
     });
 
+    it('refuses a connection action naming the task object instead of the connected one', async () => {
+        const { ctx, requests } = setup();
+        const create = async (connection: string) =>
+            payloadOf(
+                await createTask.handler(
+                    parseArgs(createTask, {
+                        ...NEW_TASK,
+                        action: JSON.stringify({
+                            ...TASK.action,
+                            action: 'connection',
+                            connection,
+                        }),
+                    }),
+                    ctx,
+                ),
+            );
+        const wrong = await create('object_1.field_5');
+        assert.equal(wrong.error, 'INVALID_RULE_ACTION');
+        assert.match(
+            String(wrong.message),
+            /field_5 connects to object_2, not object_1/,
+        );
+        assert.equal(requests.length, 0);
+        const right = await create('object_2.field_5');
+        assert.equal(right.ok, true, JSON.stringify(right));
+    });
+
     it('refuses a task that reads a no-data field, and allows one that writes it with _mcp_allowwrite', async () => {
         const { ctx, requests } = setup();
         const create = async (action: Record<string, unknown>) =>
@@ -419,6 +456,30 @@ describe('knack_update_task', () => {
         assert.deepEqual(sent.action, TASK.action);
         assert.deepEqual(sent.schedule, TASK.schedule);
         assert.equal('key' in sent, false);
+    });
+
+    it('refuses an insert action with no connection or a field that is not a connection', async () => {
+        const { ctx, requests } = setup();
+        const insert = (extra: Record<string, unknown>) =>
+            run(ctx, {
+                action: JSON.stringify({
+                    ...TASK.action,
+                    action: 'insert',
+                    ...extra,
+                }),
+            });
+        const missing = await insert({});
+        assert.equal(missing.error, 'INVALID_RULE_ACTION');
+        assert.match(String(missing.message), /no valid "connection"/);
+        const notConnection = await insert({ connection: 'object_2.field_2' });
+        assert.equal(notConnection.error, 'INVALID_RULE_ACTION');
+        assert.match(
+            String(notConnection.message),
+            /field_2 is not a connection field/,
+        );
+        assert.equal(requests.length, 0);
+        const right = await insert({ connection: 'object_2.field_5' });
+        assert.equal(right.ok, true, JSON.stringify(right));
     });
 
     it('merges a partial schedule and changes the running state', async () => {

@@ -344,6 +344,41 @@ export function recordRuleReferenceRefusal(
     };
 }
 
+/**
+ * Every record-rule array nested in a payload: an action link keeps its at
+ * `action_rules[].record_rules`, a table column its inline-edit rules at `edit_rules`.
+ * Top-level `rules.records` is not included; callers read that directly.
+ *
+ * @param value Any JSON about to be sent: a columns array, a whole payload, or action links.
+ * @param label Where the value sits, for the path in each result.
+ * @returns Each array found, with the path it was found at.
+ */
+export function collectNestedRecordRules(
+    value: unknown,
+    label: string,
+): { label: string; rules: RawRule[] }[] {
+    const found: { label: string; rules: RawRule[] }[] = [];
+    const walk = (node: unknown, path: string) => {
+        if (Array.isArray(node)) {
+            node.forEach((entry, index) => walk(entry, `${path}[${index}]`));
+            return;
+        }
+        const record = asRecord(node);
+        if (!record) return;
+        for (const [key, child] of Object.entries(record)) {
+            const childPath = `${path}.${key}`;
+            if (
+                (key === 'record_rules' || key === 'edit_rules') &&
+                Array.isArray(child)
+            )
+                found.push({ label: childPath, rules: readRuleArray(child) });
+            else walk(child, childPath);
+        }
+    };
+    walk(value, label);
+    return found;
+}
+
 /** The live rules of a page or rule set, verbatim, with anything that is not an object dropped. */
 export function readRuleArray(value: unknown): RawRule[] {
     return (Array.isArray(value) ? value : []).filter(

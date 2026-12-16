@@ -891,7 +891,11 @@
                             <td>
                                 Creates a task, paused unless asked to run;
                                 refuses unknown fields, and reading or writing
-                                no-data ones; criteria with a value get
+                                no-data ones, and a <code>connection</code> or
+                                <code>insert</code> action whose
+                                <code>connection</code> is not a connection
+                                field on the task's object (also on update);
+                                criteria with a value get
                                 <code>value_type: "custom"</code>; reads back to
                                 verify
                             </td>
@@ -1175,7 +1179,13 @@
                                 links; an empty <code>label</code> is refused
                                 here and in <code>knack_update_view</code>,
                                 including views on a page a link creates, since
-                                the Builder cannot save a view with one
+                                the Builder cannot save a view with one. Record
+                                rules in <code>rules.records</code>, in action
+                                links and in column inline-edit rules get the
+                                same <code>action</code> and
+                                <code>connection</code> checks as
+                                <code>knack_add_view_rules</code>, here and in
+                                <code>knack_update_view</code>
                             </td>
                         </tr>
                         <tr>
@@ -1208,7 +1218,10 @@
                             <td><span class="badge b-view">view</span></td>
                             <td>
                                 Appends action-link column(s) with their record
-                                and submit rules
+                                and submit rules; refuses a record rule whose
+                                <code>action</code> is not valid or whose
+                                <code>connection</code> is not a connection
+                                field on the view's object
                             </td>
                         </tr>
                         <tr>

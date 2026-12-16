@@ -24,6 +24,7 @@ import { getRuntimeArray } from '../lib/metadata.js';
 import {
     completeRuleCriteria,
     missingValueTypeReport,
+    recordRuleActionRefusal,
 } from '../lib/rule-edits.js';
 import { deepEqual } from '../lib/structural-diff.js';
 import { asRecord, parseJsonInput } from '../lib/util.js';
@@ -136,6 +137,20 @@ async function checkTaskTarget(
             'UNKNOWN_FIELD',
             `${unknown.join(', ')} ${unknown.length === 1 ? 'is not a field' : 'are not fields'} in this app. Nothing was sent.`,
         ];
+    }
+    // A connection or insert action names its target as "object_X.field_Y", read against
+    // the task's own object; Knack stores a wrong one and the task then does nothing.
+    if (taskAction.action === 'connection' || taskAction.action === 'insert') {
+        const objectFields = schema.objects.find(
+            (entry) => entry.key === objectKey,
+        )?.fields;
+        const connectionRefusal = recordRuleActionRefusal(
+            [taskAction],
+            'action',
+            objectFields,
+        );
+        if (connectionRefusal)
+            return [connectionRefusal.error, connectionRefusal.message];
     }
     return null;
 }
