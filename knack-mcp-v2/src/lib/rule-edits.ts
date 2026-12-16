@@ -36,6 +36,147 @@ export type RuleEditResult = {
 /** The `action` values the Builder offers for a record rule, in the order of its Action dropdown. */
 const RECORD_RULE_ACTIONS = ['record', 'connection', 'insert'];
 
+/**
+ * Operators that compare with nothing the user types, so the Builder shows no
+ * "Custom Value / Field Value" choice for them and a criterion needs no `value_type`.
+ * On Spot `object_35` (16 December) "is blank" and "is today" criteria without one
+ * showed correctly in the Builder.
+ */
+const OPERATORS_WITHOUT_VALUE = new Set([
+    'is blank',
+    'is not blank',
+    'is today',
+    'is today or before',
+    'is today or after',
+    'is before today',
+    'is after today',
+    'is before current time',
+    'is after current time',
+    'is any',
+    'has changed',
+]);
+
+/** The `value_type` values the Builder stores on a rule criterion. */
+const CRITERION_VALUE_TYPES = ['custom', 'field'];
+
+/**
+ * Whether a criterion compares with a value, typed (`value`, or `range` and `type` for a
+ * date span) or another field's, and so needs `value_type` for the Builder to show it.
+ */
+function criterionTakesValue(criterion: RawRule): boolean {
+    return (
+        typeof criterion.operator === 'string' &&
+        !OPERATORS_WITHOUT_VALUE.has(criterion.operator)
+    );
+}
+
+/**
+ * Give every criterion that compares with a value the `value_type` the Builder needs.
+ *
+ * Knack stores and evaluates a criterion without `value_type`, but the Builder then
+ * shows its "Custom Value / Field Value" dropdown empty and the rule has to be fixed by
+ * hand (found 16 December on Spot `object_35` `field_2298`, conditional rules on "is"
+ * and "is during the next"). What the Builder stores for the same criteria is
+ * `value_type: "custom"`, which compares with the typed `value` (or `range` and `type`).
+ * `value_type: "field"` compares with the record's `value_field` instead.
+ *
+ * Applies to field conditional and validation rules, a view's record, submit, email and
+ * inline-edit rules, page rules and task actions. Not to display rules: none of 2,563
+ * Builder-made display-rule criteria surveyed across six apps carries `value_type`.
+ * The Builder leaves `value_field` on a "custom" criterion as an inert default (the
+ * object's auto-increment field); it is not needed and is not added here.
+ *
+ * Throws a plain Error, naming the criterion, for a `value_type` other than "custom" or
+ * "field", or "field" without a `value_field`.
+ *
+ * @param rules Rules about to be stored, each perhaps carrying `criteria`.
+ * @param label Where they came from, for the message (e.g. "addRules").
+ * @returns The rules with `value_type: "custom"` added where it was missing; the input is not changed.
+ */
+export function completeRuleCriteria(
+    rules: RawRule[],
+    label = 'rules',
+): RawRule[] {
+    return rules.map((rule, ruleIndex) => {
+        if (!Array.isArray(rule.criteria)) return rule;
+        const criteria = rule.criteria.map((entry, index) => {
+            const criterion = asRecord(entry);
+            if (!criterion || !criterionTakesValue(criterion)) return entry;
+            const name = `${label}[${ruleIndex}].criteria[${index}]`;
+            const valueType = criterion.value_type;
+            if (valueType === undefined) {
+                return { ...criterion, value_type: 'custom' };
+            }
+            if (
+                typeof valueType !== 'string' ||
+                !CRITERION_VALUE_TYPES.includes(valueType)
+            ) {
+                throw new Error(
+                    `${name} has "value_type": ${JSON.stringify(valueType)}. Use "custom" to compare with "value", or "field" with "value_field" to compare with another field of the record. Nothing was sent.`,
+                );
+            }
+            if (
+                valueType === 'field' &&
+                (typeof criterion.value_field !== 'string' ||
+                    !criterion.value_field)
+            ) {
+                throw new Error(
+                    `${name} has "value_type": "field" but no "value_field": name the field to compare with, e.g. "value_field": "field_12". Nothing was sent.`,
+                );
+            }
+            return criterion;
+        });
+        return { ...rule, criteria };
+    });
+}
+
+/**
+ * For a write's response: the stored criteria that compare with a value but carry no
+ * `value_type`, which the Builder shows with an empty "Custom Value / Field Value"
+ * dropdown, and how to fix them. Empty when there are none.
+ *
+ * @param rules The rules as read back from Knack.
+ */
+export function missingValueTypeReport(rules: unknown): {
+    criteriaWithoutValueType?: string[];
+    valueTypeWarning?: string;
+} {
+    const missing = criteriaWithoutValueType(rules);
+    if (!missing.length) return {};
+    return {
+        criteriaWithoutValueType: missing,
+        valueTypeWarning:
+            'These stored criteria have no value_type, so the Builder shows their "Custom Value / Field Value" dropdown empty. Replace each rule by key (its criteria are completed with value_type "custom" on the way in) or set the dropdown in the Builder.',
+    };
+}
+
+/**
+ * The criteria among `rules` that compare with a value but carry no `value_type`. Each
+ * entry names the rule by key and the criterion by position, field and operator.
+ */
+function criteriaWithoutValueType(rules: unknown): string[] {
+    return readRuleArray(rules).flatMap((rule, ruleIndex) =>
+        (Array.isArray(rule.criteria) ? rule.criteria : []).flatMap(
+            (entry, index) => {
+                const criterion = asRecord(entry);
+                if (
+                    !criterion ||
+                    !criterionTakesValue(criterion) ||
+                    criterion.value_type !== undefined
+                )
+                    return [];
+                const ruleName =
+                    rule.key !== undefined
+                        ? `rule ${String(rule.key)}`
+                        : `rule #${ruleIndex + 1}`;
+                return [
+                    `${ruleName} criteria[${index}] (${String(criterion.field)} ${String(criterion.operator)})`,
+                ];
+            },
+        ),
+    );
+}
+
 /** Shape of a record rule's `connection`: the connected object, then the connection field on this one. */
 const RULE_CONNECTION_PATTERN = /^object_\d+\.field_\d+$/;
 

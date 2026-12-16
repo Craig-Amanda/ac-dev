@@ -370,9 +370,23 @@ describe('knack_update_task', () => {
         });
         assert.equal(result.ok, true, JSON.stringify(result));
         const sent = requests[0].body as Record<string, unknown>;
-        assert.deepEqual(sent.action, { ...TASK.action, criteria });
+        // A criterion with a value gains the value_type the Builder needs to show it.
+        assert.deepEqual(sent.action, {
+            ...TASK.action,
+            criteria: [{ ...criteria[0], value_type: 'custom' }],
+        });
         assert.equal(
             (await run(ctx, { criteria: '{"field":"field_1"}' })).error,
+            'INVALID_CRITERIA',
+        );
+        assert.equal(
+            (
+                await run(ctx, {
+                    criteria: JSON.stringify([
+                        { ...criteria[0], value_type: 'field' },
+                    ]),
+                })
+            ).error,
             'INVALID_CRITERIA',
         );
         assert.equal(

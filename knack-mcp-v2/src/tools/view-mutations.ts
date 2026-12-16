@@ -30,6 +30,8 @@ import {
     applyRuleEdit,
     assignNumericRuleKeys,
     assignSubmitRuleKeys,
+    completeRuleCriteria,
+    missingValueTypeReport,
     readRuleArray,
     recordRuleActionRefusal,
     recordRuleReferenceRefusal,
@@ -1943,7 +1945,7 @@ export const addViewRules = defineTool({
             .string()
             .optional()
             .describe(
-                'JSON array of record rules for rules.records. Each needs "action": record, connection or insert (the last two also need "connection": "object_X.field_Y"), e.g. [{"action":"record","criteria":[],"values":[{"field":"field_2","type":"value","value":"y"}]}]',
+                'JSON array of record rules for rules.records. Each needs "action": record, connection or insert (the last two also need "connection": "object_X.field_Y"), e.g. [{"action":"record","criteria":[],"values":[{"field":"field_2","type":"value","value":"y"}]}]. Criteria default to value_type "custom"; "field" needs value_field',
             ),
         submitRules: z
             .string()
@@ -1999,11 +2001,18 @@ export const addViewRules = defineTool({
             );
         }
 
+        // Throws, as the parse does, for a value_type the Builder cannot show.
         const incomingRecordRules = recordRules
-            ? parseJsonObjectArray('recordRules', recordRules, 'rule')
+            ? completeRuleCriteria(
+                  parseJsonObjectArray('recordRules', recordRules, 'rule'),
+                  'recordRules',
+              )
             : undefined;
         const incomingSubmitRules = submitRules
-            ? parseJsonObjectArray('submitRules', submitRules, 'rule')
+            ? completeRuleCriteria(
+                  parseJsonObjectArray('submitRules', submitRules, 'rule'),
+                  'submitRules',
+              )
             : undefined;
         const incomingColumnEdits = columnEditRules
             ? parseJsonObjectArray(
@@ -2024,7 +2033,10 @@ export const addViewRules = defineTool({
                       );
                   return {
                       fieldKey: entry.fieldKey,
-                      rules: rules as Record<string, unknown>[],
+                      rules: completeRuleCriteria(
+                          rules as Record<string, unknown>[],
+                          `columnEditRules[${index}].rules`,
+                      ),
                   };
               })
             : undefined;
@@ -2327,9 +2339,26 @@ export const addViewRules = defineTool({
                 }),
             { metadata },
         );
+        const sentRuleSets = {
+            ...(parsedRecordRules ? { records: mergedRules.records } : {}),
+            ...(parsedSubmitRules ? { submits: mergedRules.submits } : {}),
+        };
+        const storedCheck =
+            !previewOnly &&
+            outcome.ok === true &&
+            Object.keys(sentRuleSets).length
+                ? await checkStoredViewRules(
+                      ctx,
+                      app,
+                      sceneKey,
+                      viewKey,
+                      sentRuleSets,
+                  )
+                : {};
 
         return makeTextResponse({
             ...outcome,
+            ...storedCheck,
             action: 'add_view_rules',
             ...(editRuleKeysAdded ? { editRuleKeysAdded } : {}),
             ...(inlineEditingEnabled ? { inlineEditingEnabled } : {}),
@@ -2369,6 +2398,53 @@ export const addViewRules = defineTool({
         });
     },
 });
+
+/**
+ * Read a view's rules back after a rule write and compare each set that was sent with
+ * what Knack stored. Knack answers a view PUT with the view whatever it kept, so the
+ * stored rules are compared rather than trusted, and criteria still without
+ * `value_type` are named (display rules aside: the Builder never gives theirs one).
+ *
+ * @param sent The rule sets sent, by name under `rules` (e.g. `{ records: [...] }`).
+ */
+async function checkStoredViewRules(
+    ctx: KnackContext,
+    app: AppConfig,
+    sceneKey: string,
+    viewKey: string,
+    sent: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+    ctx.caches.runtimeMetadata.delete(app.appKey);
+    const metadata = await ctx.getRuntimeMetadata(app);
+    const rawView = metadata
+        ? findRawViewInMetadata(metadata, sceneKey, viewKey)
+        : null;
+    const stored = asRecord(
+        rawView ? resolveViewAttributes(rawView)?.rules : null,
+    );
+    if (!stored) {
+        return {
+            rulesVerified: false,
+            rulesWarning: `${viewKey}'s rules could not be read back from Knack. Check the view in the Builder.`,
+        };
+    }
+    const differing = Object.keys(sent).filter(
+        (set) => !deepEqual(stored[set] ?? [], sent[set]),
+    );
+    return {
+        rulesVerified: differing.length === 0,
+        ...(differing.length
+            ? {
+                  rulesWarning: `rules.${differing.join(', rules.')} read back from Knack differ from what was sent. Check the view in the Builder.`,
+              }
+            : {}),
+        ...missingValueTypeReport(
+            Object.keys(sent)
+                .filter((set) => set !== 'fields')
+                .flatMap((set) => readRuleArray(stored[set])),
+        ),
+    };
+}
 
 /** A view's rule sets as Knack stores them under `rules`, and what the Builder calls each. */
 const VIEW_RULE_SETS = {
@@ -2436,9 +2512,15 @@ export const editViewRules = defineTool({
             ruleSet,
         });
 
-        const replacements = replaceRules
+        const parsedReplacements = replaceRules
             ? parseJsonObjectArray('replaceRules', replaceRules, 'rule')
             : undefined;
+        // Display rules are left as sent: the Builder never gives their criteria a
+        // value_type (lib/rule-edits.ts, completeRuleCriteria).
+        const replacements =
+            parsedReplacements && ruleSet !== 'fields'
+                ? completeRuleCriteria(parsedReplacements, 'replaceRules')
+                : parsedReplacements;
         // A rule reading a no-data field, or writing one without _mcp_allowwrite (a record rule copying
         // it through input, an email rule quoting {field_N}), would move or send a value
         // MCP must not reach. Display rules only change what a person sees, so they may
@@ -2568,9 +2650,16 @@ export const editViewRules = defineTool({
                 }),
             { metadata },
         );
+        const storedCheck =
+            !previewOnly && outcome.ok === true
+                ? await checkStoredViewRules(ctx, app, sceneKey, viewKey, {
+                      [ruleSet]: edited.rules,
+                  })
+                : {};
 
         return makeTextResponse({
             ...outcome,
+            ...storedCheck,
             action: 'edit_view_rules',
             ruleSet,
             ruleCountBefore: existing.length,
