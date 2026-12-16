@@ -21,7 +21,11 @@ import { readAppTimeZone } from '../lib/date-field-defaults.js';
 import { VIEW_CACHE_STALE_NOTE } from '../lib/field-payload.js';
 import { ruleFieldRefusal } from '../lib/field-exclusion.js';
 import { getRuntimeArray } from '../lib/metadata.js';
-import { recordRuleActionRefusal } from '../lib/rule-edits.js';
+import {
+    completeRuleCriteria,
+    missingValueTypeReport,
+    recordRuleActionRefusal,
+} from '../lib/rule-edits.js';
 import { deepEqual } from '../lib/structural-diff.js';
 import { asRecord, parseJsonInput } from '../lib/util.js';
 import { type AnyToolDef, defineTool } from '../registry.js';
@@ -91,7 +95,11 @@ function parseTaskAction(
             ],
         };
     }
-    return { taskAction };
+    try {
+        return { taskAction: completeRuleCriteria([taskAction], 'action')[0] };
+    } catch (error) {
+        return { error: ['INVALID_ACTION', (error as Error).message] };
+    }
 }
 
 /**
@@ -326,7 +334,15 @@ export const createTask = defineTool({
 
         // Read back from fresh metadata: the task is there and in the state asked for.
         const stored = await readLiveTask(ctx, app, objectKey, taskKey);
-        const verified = Boolean(stored) && stored?.run_status === runStatus;
+        const storedAction = asRecord(stored?.action);
+        const criteriaStored = deepEqual(
+            storedAction?.criteria ?? [],
+            taskAction.criteria ?? [],
+        );
+        const verified =
+            Boolean(stored) &&
+            stored?.run_status === runStatus &&
+            criteriaStored;
 
         return respond({
             ok: true,
@@ -337,10 +353,13 @@ export const createTask = defineTool({
             ...(verified
                 ? {}
                 : {
-                      warning: stored
-                          ? `The task was created but reads back as run_status "${String(stored.run_status)}", not "${runStatus}". Check it in the Builder.`
-                          : 'The task was created but could not be read back. Check it in the Builder.',
+                      warning: !stored
+                          ? 'The task was created but could not be read back. Check it in the Builder.'
+                          : !criteriaStored
+                            ? 'The task was created but its criteria read back differently from what was sent. Check it in the Builder.'
+                            : `The task was created but reads back as run_status "${String(stored.run_status)}", not "${runStatus}". Check it in the Builder.`,
                   }),
+            ...missingValueTypeReport(storedAction ? [storedAction] : []),
             ...(runStatus === 'paused'
                 ? {
                       note: 'The task is paused. A person turns it on in the Builder after checking it.',
@@ -478,7 +497,14 @@ export const updateTask = defineTool({
                     'criteria must be a JSON array of rules, e.g. [{"field":"field_1","operator":"is","value":"x"}]. Nothing was sent.',
                 );
             }
-            taskAction = { ...taskAction, criteria: parsedCriteria };
+            try {
+                taskAction = completeRuleCriteria(
+                    [{ ...taskAction, criteria: parsedCriteria }],
+                    'criteria',
+                )[0];
+            } catch (error) {
+                return refuse('INVALID_CRITERIA', (error as Error).message);
+            }
         }
         if (action !== undefined || criteria !== undefined) {
             const fieldProblem = await checkTaskTarget(
@@ -543,6 +569,7 @@ export const updateTask = defineTool({
             (property) => !deepEqual(stored?.[property], body[property]),
         );
         const verified = Boolean(stored) && mismatched.length === 0;
+        const storedAction = asRecord(stored?.action);
 
         return respond({
             ok: true,
@@ -555,6 +582,7 @@ export const updateTask = defineTool({
                           ? `Read back from Knack, ${mismatched.join(', ')} did not take the value sent. Check the task in the Builder; before restores it.`
                           : 'The task could not be read back. Check it in the Builder.',
                   }),
+            ...missingValueTypeReport(storedAction ? [storedAction] : []),
             after: taskSummary(stored),
             before: taskSummary(live),
             cacheNote: VIEW_CACHE_STALE_NOTE,

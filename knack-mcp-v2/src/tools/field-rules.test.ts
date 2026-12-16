@@ -34,8 +34,17 @@ const VALIDATION_RULE = {
     criteria: [{ field: 'field_2', value: 'bad', operator: 'is' }],
 };
 
-/** A fake Knack whose field PUT merges at the top level, as measured live. */
-function setup(fieldOverrides: Record<string, unknown> = {}) {
+/**
+ * A fake Knack whose field PUT merges at the top level, as measured live.
+ *
+ * @param store What Knack keeps of a PUT body; all of it unless a test says otherwise.
+ */
+function setup(
+    fieldOverrides: Record<string, unknown> = {},
+    store: (body: Record<string, unknown>) => Record<string, unknown> = (
+        body,
+    ) => body,
+) {
     const fields: Array<Record<string, unknown>> = [
         { key: 'field_1', name: 'Name', type: 'short_text' },
         {
@@ -80,7 +89,10 @@ function setup(fieldOverrides: Record<string, unknown> = {}) {
                 apiPath === '/objects/object_1/fields/field_2' &&
                 init?.method === 'PUT'
             ) {
-                Object.assign(fields[1], JSON.parse(init.body as string));
+                Object.assign(
+                    fields[1],
+                    store(JSON.parse(init.body as string)),
+                );
                 return { ok: true, status: 200, body: { field: fields[1] } };
             }
             return { ok: false, status: 404, body: {} };
@@ -160,7 +172,137 @@ describe('knack_edit_field_rules', () => {
         assert.equal(result.verified, true, JSON.stringify(result));
         const body = requests.find((request) => request.method === 'PUT')
             ?.body as Record<string, unknown>;
-        assert.deepEqual(body, { validation: [replacement] });
+        assert.deepEqual(body, {
+            validation: [
+                {
+                    ...replacement,
+                    criteria: [
+                        { ...replacement.criteria[0], value_type: 'custom' },
+                    ],
+                },
+            ],
+        });
+    });
+
+    // Spot object_35 field_2298, 16 December: these two criteria were stored without
+    // value_type and the Builder showed their Custom Value / Field Value dropdown empty.
+    it('gives the Spot criteria the value_type the Builder stores, and leaves valueless operators alone', async () => {
+        const { ctx, requests } = setup();
+        const result = await run(ctx, {
+            ruleSet: 'conditional',
+            addRules: JSON.stringify([
+                {
+                    criteria: [
+                        { field: 'field_1', operator: 'is', value: 'No' },
+                        {
+                            field: 'field_1',
+                            operator: 'is during the next',
+                            range: 21,
+                            type: 'days',
+                        },
+                        { field: 'field_1', operator: 'is blank' },
+                        {
+                            field: 'field_1',
+                            operator: 'is',
+                            value_type: 'field',
+                            value_field: 'field_2',
+                        },
+                    ],
+                    values: [{ type: 'value', field: 'field_2', value: 'y' }],
+                },
+            ]),
+        });
+        assert.equal(result.verified, true, JSON.stringify(result));
+        const body = requests.find((request) => request.method === 'PUT')
+            ?.body as { rules: Array<{ criteria: unknown[] }> };
+        assert.deepEqual(body.rules[1].criteria, [
+            {
+                field: 'field_1',
+                operator: 'is',
+                value: 'No',
+                value_type: 'custom',
+            },
+            {
+                field: 'field_1',
+                operator: 'is during the next',
+                range: 21,
+                type: 'days',
+                value_type: 'custom',
+            },
+            { field: 'field_1', operator: 'is blank' },
+            {
+                field: 'field_1',
+                operator: 'is',
+                value_type: 'field',
+                value_field: 'field_2',
+            },
+        ]);
+        // CONDITIONAL_RULE, already stored, still has none: the reply names it.
+        assert.deepEqual(result.criteriaWithoutValueType, [
+            'rule 1 criteria[0] (field_1 is)',
+        ]);
+        assert.match(String(result.valueTypeWarning), /dropdown empty/);
+    });
+
+    it('refuses value_type "field" without value_field, and an unknown value_type', async () => {
+        const { ctx, requests } = setup();
+        for (const criterion of [
+            { field: 'field_1', operator: 'is', value_type: 'field' },
+            {
+                field: 'field_1',
+                operator: 'is',
+                value: 'x',
+                value_type: 'text',
+            },
+        ]) {
+            const result = await run(ctx, {
+                ruleSet: 'conditional',
+                addRules: JSON.stringify([
+                    {
+                        criteria: [criterion],
+                        values: [
+                            { type: 'value', field: 'field_2', value: 'y' },
+                        ],
+                    },
+                ]),
+            });
+            assert.equal(result.error, 'INVALID_RULES', JSON.stringify(result));
+            assert.match(
+                String(result.message),
+                /addRules\[0\]\.criteria\[0\]/,
+            );
+        }
+        assert.equal(
+            requests.some((request) => request.method === 'PUT'),
+            false,
+        );
+    });
+
+    it('reports verified:false when Knack drops the value_type it was sent', async () => {
+        const stripValueType = (body: Record<string, unknown>) =>
+            JSON.parse(
+                JSON.stringify(body).replaceAll(',"value_type":"custom"', ''),
+            );
+        const { ctx } = setup(
+            { rules: [], conditional: false },
+            stripValueType,
+        );
+        const result = await run(ctx, {
+            ruleSet: 'conditional',
+            addRules: JSON.stringify([
+                {
+                    criteria: [
+                        { field: 'field_1', operator: 'is', value: 'x' },
+                    ],
+                    values: [{ type: 'value', field: 'field_2', value: 'y' }],
+                },
+            ]),
+        });
+        assert.equal(result.ok, true);
+        assert.equal(result.verified, false);
+        assert.deepEqual(result.criteriaWithoutValueType, [
+            'rule 1 criteria[0] (field_1 is)',
+        ]);
     });
 
     it('previewOnly sends nothing', async () => {
