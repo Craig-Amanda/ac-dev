@@ -891,7 +891,9 @@
                             <td>
                                 Creates a task, paused unless asked to run;
                                 refuses unknown fields, and reading or writing
-                                no-data ones; reads back to verify
+                                no-data ones; criteria with a value get
+                                <code>value_type: "custom"</code>; reads back to
+                                verify
                             </td>
                         </tr>
                         <tr>
@@ -1005,7 +1007,14 @@
                             <td>
                                 Adds, replaces or removes conditional or
                                 validation rules by key, sending only that rule
-                                set; reads back to verify
+                                set; reads back to verify. A criterion with a
+                                value gets
+                                <code>value_type: "custom"</code> (the Builder
+                                shows an empty dropdown without it) unless it
+                                compares with another field through
+                                <code>value_field</code>. Conditional rules
+                                apply the first that matches, so a catch-all
+                                goes last
                             </td>
                         </tr>
                         <tr>
@@ -1220,7 +1229,9 @@
                                 refused until the user agrees to turn it on
                                 (<code>enableInlineEditing</code>); a column set
                                 to "Allow inline editing: No" is switched on and
-                                reported
+                                reported. Criteria with a value get
+                                <code>value_type: "custom"</code>, and the
+                                stored rules are read back and compared
                             </td>
                         </tr>
                         <tr>
@@ -1232,7 +1243,10 @@
                                 other rule set untouched. Maps record rule keys
                                 to the numbers the Builder shows, and
                                 replacement record rules get the same action and
-                                connection checks
+                                connection checks. Criteria with a value get
+                                <code>value_type: "custom"</code> (display rules
+                                aside), and the stored set is read back and
+                                compared
                             </td>
                         </tr>
                         <tr>
