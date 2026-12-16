@@ -56,6 +56,8 @@ import {
 import {
     applyRuleEdit,
     assignNumericRuleKeys,
+    completeRuleCriteria,
+    missingValueTypeReport,
     readRuleArray,
 } from '../lib/rule-edits.js';
 import { readObjectDescription } from '../lib/object-description.js';
@@ -1379,7 +1381,7 @@ export const editFieldRules = defineTool({
             .string()
             .optional()
             .describe(
-                'JSON array of rules to append, e.g. conditional [{"criteria":[{"field":"field_1","operator":"is","value":"x"}],"values":[{"type":"value","field":"field_2","value":"y"}]}] or validation [{"criteria":[{"field":"field_2","operator":"is blank"}],"message":"Required"}]',
+                'JSON array of rules to append, e.g. conditional [{"criteria":[{"field":"field_1","operator":"is","value":"x"}],"values":[{"type":"value","field":"field_2","value":"y"}]}] or validation [{"criteria":[{"field":"field_2","operator":"is blank"}],"message":"Required"}]. Criteria default to value_type "custom"; "field" needs value_field. First matching conditional rule wins',
             ),
         replaceRules: z
             .string()
@@ -1425,10 +1427,20 @@ export const editFieldRules = defineTool({
         let replacements: Array<Record<string, unknown>> | undefined;
         try {
             added = addRules
-                ? parseJsonObjectArray('addRules', addRules, 'rule')
+                ? completeRuleCriteria(
+                      parseJsonObjectArray('addRules', addRules, 'rule'),
+                      'addRules',
+                  )
                 : [];
             replacements = replaceRules
-                ? parseJsonObjectArray('replaceRules', replaceRules, 'rule')
+                ? completeRuleCriteria(
+                      parseJsonObjectArray(
+                          'replaceRules',
+                          replaceRules,
+                          'rule',
+                      ),
+                      'replaceRules',
+                  )
                 : undefined;
         } catch (error) {
             return refuse('INVALID_RULES', (error as Error).message);
@@ -1511,6 +1523,7 @@ export const editFieldRules = defineTool({
                 previewOnly: true,
                 ...summary,
                 wouldSend: body,
+                ...missingValueTypeReport(rules),
                 rulesBefore: existing,
             });
         }
@@ -1535,6 +1548,8 @@ export const editFieldRules = defineTool({
         const stored = readObjectFields(after.body)?.find(
             (entry) => entry.key === fieldKey,
         );
+        // Every criterion sent carries value_type, so a stored one without it was either
+        // dropped by Knack (and fails the comparison) or left by an older write.
         const verified =
             Boolean(stored) &&
             deepEqual(stored?.[property] ?? [], rules) &&
@@ -1552,6 +1567,7 @@ export const editFieldRules = defineTool({
                       warning:
                           'The rules read back from Knack differ from what was sent. Check the field in the Builder; rulesBefore restores the previous state.',
                   }),
+            ...missingValueTypeReport(stored?.[property] ?? rules),
             rulesBefore: existing,
             cacheNote: SCHEMA_CACHE_STALE_NOTE,
         });

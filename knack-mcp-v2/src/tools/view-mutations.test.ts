@@ -3491,18 +3491,98 @@ describe('knack_add_view_rules', () => {
         const sent = requests[0].body as Record<string, unknown>;
         const rules = sent.rules as Record<string, unknown>;
         assert.deepEqual(rules.submits, FORM_WITH_RULES.rules.submits);
-        // The new rule gets the next numeric key, as the Builder would give it.
+        // The new rule gets the next numeric key, as the Builder would give it, and its
+        // criterion the value_type the Builder needs to show it.
         assert.deepEqual(rules.records, [
             ...FORM_WITH_RULES.rules.records,
-            { key: '4', ...newRule },
+            {
+                key: '4',
+                ...newRule,
+                criteria: [{ ...newRule.criteria[0], value_type: 'custom' }],
+            },
         ]);
         // Everything else on the view came through the same merge knack_update_view uses.
         assert.equal(sent.name, 'Contact form');
+
+        // The rules are read back after the write. This fake's metadata never takes the
+        // PUT, so the read-back shows the old records: not verified, and the stored rule
+        // 3 is named for having no value_type.
+        assert.equal(result.rulesVerified, false);
+        assert.match(String(result.rulesWarning), /rules\.records read back/);
+        assert.deepEqual(result.criteriaWithoutValueType, [
+            'rule 3 criteria[0] (field_1 is)',
+        ]);
 
         // Only rules.records shows up in the diff — rules.submits and the rest of the
         // view are reported unchanged, not just asserted so via the raw body above.
         assert.deepEqual(result.structuralDiff, [
             { path: '$.rules.records', before: 'array(1)', after: 'array(2)' },
+        ]);
+    });
+
+    it('reports rulesVerified when the stored rules match what was sent', async () => {
+        // A fake Knack whose metadata takes the PUT, so the read-back sees the write.
+        const metadata = metadataWithFormRules();
+        const scene = (
+            metadata.application as { scenes: Array<Record<string, unknown>> }
+        ).scenes.find((entry) => entry.key === 'scene_11')!;
+        const view = structuredClone(FORM_WITH_RULES) as Record<
+            string,
+            unknown
+        >;
+        scene.views = [view];
+        const app = makeApp({ appFolder: tmpDir });
+        const { ctx } = makeFakeContext({
+            apps: [app],
+            runtimeMetadata: { [app.appKey]: metadata },
+            responses: (apiPath, init) => {
+                if (
+                    apiPath === '/scenes/scene_11/views/view_30' &&
+                    init?.method === 'PUT'
+                ) {
+                    const sent = JSON.parse(init.body as string) as Record<
+                        string,
+                        unknown
+                    >;
+                    view.rules = sent.rules;
+                    return { ok: true, status: 200, body: { view } };
+                }
+                return { ok: false, status: 404, body: {} };
+            },
+        });
+
+        const result = payloadOf(
+            await addViewRules.handler(
+                {
+                    appKey: 'Demo',
+                    sceneKey: 'scene_11',
+                    viewKey: 'view_30',
+                    recordRules: JSON.stringify([
+                        {
+                            action: 'record',
+                            criteria: [
+                                {
+                                    field: 'field_3',
+                                    operator: 'is',
+                                    value: 'z',
+                                },
+                            ],
+                            values: [
+                                { field: 'field_4', type: 'value', value: 'w' },
+                            ],
+                        },
+                    ]),
+                },
+                ctx,
+            ),
+        );
+
+        assert.equal(result.ok, true, JSON.stringify(result));
+        assert.equal(result.rulesVerified, true, JSON.stringify(result));
+        assert.equal('rulesWarning' in result, false);
+        // The existing rule 3 was stored without value_type, so it is still named.
+        assert.deepEqual(result.criteriaWithoutValueType, [
+            'rule 3 criteria[0] (field_1 is)',
         ]);
     });
 
@@ -5992,7 +6072,7 @@ describe('knack_edit_view_rules', () => {
         const replacement = {
             key: '10',
             actions: [{ field: 'field_2', action: 'show-hide', value: '' }],
-            criteria: [],
+            criteria: [{ field: 'field_2', operator: 'is', value: 'x' }],
         };
         const result = await run(ctx, {
             ruleSet: 'fields',
@@ -6002,7 +6082,9 @@ describe('knack_edit_view_rules', () => {
         assert.equal(result.ok, true, JSON.stringify(result));
         const rules = (requests[0].body as Record<string, unknown>)
             .rules as Record<string, unknown>;
+        // Sent as given: the Builder never gives a display rule's criteria a value_type.
         assert.deepEqual(rules.fields, [replacement]);
+        assert.equal('criteriaWithoutValueType' in result, false);
     });
 
     it('lets a display rule test and target a no-data field, but not a record rule', async () => {
