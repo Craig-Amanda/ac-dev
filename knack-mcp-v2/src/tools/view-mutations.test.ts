@@ -3970,6 +3970,43 @@ describe('knack_add_view_rules', () => {
             assert.equal(requests.length, 0);
         });
 
+        it('refuses create_view with a wrong connection in a column action link', async () => {
+            const { ctx, requests } = makeCtx({}, metadataWithConnectionForm());
+            const result = payloadOf(
+                await createView.handler(
+                    {
+                        appKey: 'Demo',
+                        sceneKey: 'scene_11',
+                        payload: JSON.stringify({
+                            name: 'Line table',
+                            type: 'table',
+                            source: { object: 'object_20' },
+                            columns: [
+                                {
+                                    type: 'action_link',
+                                    link_text: 'Approve',
+                                    action_rules: [
+                                        {
+                                            link_text: 'Approve',
+                                            record_rules: [wrongObjectRule],
+                                            submit_rules: [],
+                                        },
+                                    ],
+                                },
+                            ],
+                        }),
+                    },
+                    ctx,
+                ),
+            );
+            assert.equal(result.error, 'INVALID_RULE_ACTION');
+            assert.match(
+                String(result.message),
+                /payload\.columns\[0\]\.action_rules\[0\]\.record_rules\[0\]/,
+            );
+            assert.equal(requests.length, 0);
+        });
+
         it("refuses update_view with a connection rule naming the view's own object", async () => {
             const { ctx, requests } = makeCtx({}, metadataWithConnectionForm());
             const result = payloadOf(

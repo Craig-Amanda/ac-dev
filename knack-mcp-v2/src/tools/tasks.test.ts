@@ -458,6 +458,30 @@ describe('knack_update_task', () => {
         assert.equal('key' in sent, false);
     });
 
+    it('refuses an insert action with no connection or a field that is not a connection', async () => {
+        const { ctx, requests } = setup();
+        const insert = (extra: Record<string, unknown>) =>
+            run(ctx, {
+                action: JSON.stringify({
+                    ...TASK.action,
+                    action: 'insert',
+                    ...extra,
+                }),
+            });
+        const missing = await insert({});
+        assert.equal(missing.error, 'INVALID_RULE_ACTION');
+        assert.match(String(missing.message), /no valid "connection"/);
+        const notConnection = await insert({ connection: 'object_2.field_2' });
+        assert.equal(notConnection.error, 'INVALID_RULE_ACTION');
+        assert.match(
+            String(notConnection.message),
+            /field_2 is not a connection field/,
+        );
+        assert.equal(requests.length, 0);
+        const right = await insert({ connection: 'object_2.field_5' });
+        assert.equal(right.ok, true, JSON.stringify(right));
+    });
+
     it('merges a partial schedule and changes the running state', async () => {
         const { ctx, requests } = setup();
         const result = await run(ctx, {
